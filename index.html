@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GHOST HEIST | Professional Stealth Simulator</title>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Montserrat:wght@300;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --neon: #00f2ff;
+            --danger: #ff3e3e;
+            --glass: rgba(255, 255, 255, 0.07);
+        }
+
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #050505; color: white; font-family: 'Montserrat', sans-serif; overflow: hidden; }
+
+        /* UI Overlay */
+        #ui-layer { position: absolute; width: 100%; height: 100%; z-index: 10; pointer-events: none; transition: opacity 0.8s; }
+        .interactive { pointer-events: all; }
+
+        /* Centro Messaggi */
+        #main-container { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; background: radial-gradient(circle, #10101a 0%, #050505 100%); }
+
+        .glass-panel {
+            background: var(--glass);
+            backdrop-filter: blur(15px);
+            padding: 40px;
+            border-radius: 25px;
+            border: 1px solid rgba(255,255,255,0.1);
+            text-align: center;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+        }
+
+        h1 { font-family: 'Orbitron', sans-serif; font-size: 3.5rem; letter-spacing: 10px; margin: 0 0 10px 0; background: linear-gradient(to bottom, #fff, var(--neon)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+
+        input[type="text"], input[type="range"] { width: 100%; padding: 12px; margin: 15px 0; border-radius: 8px; border: 1px solid var(--neon); background: rgba(0,0,0,0.6); color: white; outline: none; }
+
+        button {
+            background: var(--neon); color: black; border: none; padding: 15px 45px; 
+            font-family: 'Orbitron', sans-serif; font-weight: bold; cursor: pointer; border-radius: 8px; 
+            transition: 0.3s; text-transform: uppercase; margin-top: 20px;
+        }
+
+        button:hover { transform: translateY(-3px); box-shadow: 0 0 25px var(--neon); }
+
+        /* HUD di Gioco */
+        #hud { position: absolute; top: 20px; left: 20px; display: none; }
+        .badge { background: rgba(0,0,0,0.8); padding: 10px 20px; border-left: 4px solid var(--neon); font-family: 'Orbitron'; font-size: 0.9rem; }
+
+        /* Lockpick Mini-game */
+        #lockpick-screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; 
+            background: rgba(0,0,0,0.9); display: none; align-items: center; justify-content: center; flex-direction: column;
+        }
+        .lock-circle {
+            width: 200px; height: 200px; border: 5px solid #333; border-radius: 50%;
+            position: relative; display: flex; align-items: center; justify-content: center;
+        }
+        #pick { width: 4px; height: 80px; background: var(--neon); position: absolute; transform-origin: bottom center; bottom: 50%; transition: 0.1s; }
+        #target { width: 40px; height: 40px; border: 3px solid gold; border-radius: 50%; position: absolute; }
+
+        #game-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div id="main-container" class="interactive">
+            <div class="glass-panel" id="login-form">
+                <h1>GHOST</h1>
+                <p style="letter-spacing: 5px; opacity: 0.7;">SHADOW OPERATIONS</p>
+                <input type="text" id="nick-input" placeholder="IDENTIFICATIVO OPERATIVO...">
+                <button onclick="authPlayer()">Inizia Sessione</button>
+            </div>
+
+            <div class="glass-panel" id="editor-form" style="display:none; width: 400px;">
+                <h2 style="font-family: 'Orbitron'; color: var(--neon);">PERSONALIZZAZIONE</h2>
+                <div style="text-align: left; font-size: 0.8rem; opacity: 0.8;">
+                    <label>STATURA</label>
+                    <input type="range" id="p-height" min="0.8" max="1.4" step="0.05" oninput="liveUpdate()">
+                    <label>MASSA MUSCOLARE</label>
+                    <input type="range" id="p-bulk" min="0.6" max="1.8" step="0.05" oninput="liveUpdate()">
+                    <label>TONALITÀ TUTA</label>
+                    <input type="color" id="p-color" value="#111111" oninput="liveUpdate()" style="width:100%; height:40px; background:none; border:none; cursor:pointer;">
+                </div>
+                <button onclick="deploy()">DEPLOYA OPERATIVO</button>
+            </div>
+        </div>
+
+        <div id="hud">
+            <div class="badge">AGENT: <span id="agent-name">---</span></div>
+            <div class="badge" style="margin-top:10px; border-color: var(--danger);">RISCHIO: <span id="alert-lvl">BASSO</span></div>
+        </div>
+
+        <div id="lockpick-screen" class="interactive">
+            <h2 style="font-family: Orbitron; color: gold;">SISTEMA BLOCCATO</h2>
+            <div class="lock-circle">
+                <div id="target"></div>
+                <div id="pick"></div>
+            </div>
+            <p>PREMI <b style="color:var(--neon)">SPAZIO</b> QUANDO IL GRIMALDELLO È SULL'OBIETTIVO</p>
+        </div>
+    </div>
+
+    <div id="game-canvas"></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        let scene, camera, renderer, player, clock;
+        let guards = [];
+        let gameState = 'LOGIN';
+        let moveData = { w: false, a: false, s: false, d: false };
+        let pickAngle = 0;
+        let targetAngle = Math.random() * 360;
+
+        // --- INIZIALIZZAZIONE ---
+        function authPlayer() {
+            const nick = document.getElementById('nick-input').value;
+            if(nick.length < 3) return alert("Identificativo troppo breve.");
+            
+            document.getElementById('agent-name').innerText = nick.toUpperCase();
+            document.getElementById('login-form').style.display = 'none';
+            document.getElementById('editor-form').style.display = 'block';
+            initEngine();
+        }
+
+        function initEngine() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x020205);
+            scene.fog = new THREE.Fog(0x020205, 5, 25);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            document.getElementById('game-canvas').appendChild(renderer.domElement);
+
+            // Luci
+            const ambient = new THREE.AmbientLight(0x404040, 0.5);
+            scene.add(ambient);
+
+            const moonLight = new THREE.DirectionalLight(0x00f2ff, 0.5);
+            moonLight.position.set(10, 20, 10);
+            scene.add(moonLight);
+
+            // Giocatore (Modello iniziale)
+            const playerGeo = new THREE.CapsuleGeometry(0.4, 1, 8, 16);
+            const playerMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.1 });
+            player = new THREE.Mesh(playerGeo, playerMat);
+            player.position.y = 1.2;
+            player.castShadow = true;
+            scene.add(player);
+
+            // Pavimento (Griglia tech)
+            const floor = new THREE.Mesh(
+                new THREE.PlaneGeometry(100, 100),
+                new THREE.MeshStandardMaterial({ color: 0x080808 })
+            );
+            floor.rotation.x = -Math.PI/2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            const grid = new THREE.GridHelper(100, 40, 0x00f2ff, 0x111111);
+            grid.position.y = 0.01;
+            scene.add(grid);
+
+            // Aggiungi Guardie
+            createGuard(8, 8);
+            createGuard(-10, -5);
+
+            clock = new THREE.Clock();
+            animate();
+        }
+
+        function createGuard(x, z) {
+            const group = new THREE.Group();
+            const gBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 1, 4, 8), new THREE.MeshStandardMaterial({color: 0xff0000}));
+            group.add(gBody);
+
+            const cone = new THREE.Mesh(
+                new THREE.ConeGeometry(2.5, 6, 32),
+                new THREE.MeshBasicMaterial({ color: 0xff0000, transparent: true, opacity: 0.15 })
+            );
+            cone.rotation.x = Math.PI / 2;
+            cone.position.z = 3;
+            group.add(cone);
+
+            group.position.set(x, 1.2, z);
+            scene.add(group);
+            guards.push({ mesh: group, pivot: z, time: Math.random() * 10 });
+        }
+
+        function liveUpdate() {
+            if(!player) return;
+            const h = document.getElementById('p-height').value;
+            const b = document.getElementById('p-bulk').value;
+            const c = document.getElementById('p-color').value;
+            player.scale.set(b, h, b);
+            player.material.color.set(c);
+        }
+
+        function deploy() {
+            gameState = 'PLAYING';
+            document.getElementById('main-container').style.display = 'none';
+            document.getElementById('hud').style.display = 'block';
+            // Salvataggio nel LocalStorage
+            const data = {
+                nick: document.getElementById('agent-name').innerText,
+                custom: { h: player.scale.y, b: player.scale.x, c: player.material.color.getHex() }
+            };
+            localStorage.setItem('ghost_save', JSON.stringify(data));
+        }
+
+        // --- LOGICA DI GIOCO ---
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+
+            if(gameState === 'PLAYING') {
+                updateMovement();
+                updateGuards(delta);
+                // Camera 3ª Persona fluida
+                const camOffset = new THREE.Vector3(0, 3, 5);
+                camera.position.lerp(player.position.clone().add(camOffset), 0.1);
+                camera.lookAt(player.position);
+            }
+
+            if(gameState === 'LOCKPICKING') {
+                pickAngle = (pickAngle + 2) % 360;
+                document.getElementById('pick').style.transform = `rotate(${pickAngle}deg)`;
+                document.getElementById('target').style.transform = `rotate(${targetAngle}deg)`;
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        function updateMovement() {
+            const speed = 0.12;
+            if(moveData.w) player.position.z -= speed;
+            if(moveData.s) player.position.z += speed;
+            if(moveData.a) player.position.x -= speed;
+            if(moveData.d) player.position.x += speed;
+
+            // Trigger Lockpick automatico quando vicino a una zona (simulata a x:0, z:0)
+            if(player.position.distanceTo(new THREE.Vector3(0,1,0)) < 1) {
+                player.position.set(0, 1.2, 1.5); // Reset posizione per non loopare
+                startLockpick();
+            }
+        }
+
+        function updateGuards(d) {
+            guards.forEach(g => {
+                g.time += d;
+                g.mesh.position.x += Math.sin(g.time) * 0.05;
+                g.mesh.rotation.y = Math.sin(g.time);
+
+                // Check collisione raggio visivo
+                const dist = player.position.distanceTo(g.mesh.position);
+                if(dist < 3.5) {
+                    document.getElementById('alert-lvl').innerText = "CRITICO!";
+                    document.getElementById('alert-lvl').style.color = "var(--danger)";
+                } else {
+                    document.getElementById('alert-lvl').innerText = "BASSO";
+                    document.getElementById('alert-lvl').style.color = "var(--neon)";
+                }
+            });
+        }
+
+        function startLockpick() {
+            gameState = 'LOCKPICKING';
+            document.getElementById('lockpick-screen').style.display = 'flex';
+            targetAngle = Math.random() * 360;
+        }
+
+        // --- CONTROLLI ---
+        window.addEventListener('keydown', (e) => {
+            if(gameState === 'PLAYING') {
+                if(e.key.toLowerCase() === 'w') moveData.w = true;
+                if(e.key.toLowerCase() === 's') moveData.s = true;
+                if(e.key.toLowerCase() === 'a') moveData.a = true;
+                if(e.key.toLowerCase() === 'd') moveData.d = true;
+            }
+            if(gameState === 'LOCKPICKING' && e.code === 'Space') {
+                const diff = Math.abs(pickAngle - targetAngle);
+                if(diff < 20 || diff > 340) {
+                    alert("SERRATURA APERTA!");
+                    gameState = 'PLAYING';
+                    document.getElementById('lockpick-screen').style.display = 'none';
+                }
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if(e.key.toLowerCase() === 'w') moveData.w = false;
+            if(e.key.toLowerCase() === 's') moveData.s = false;
+            if(e.key.toLowerCase() === 'a') moveData.a = false;
+            if(e.key.toLowerCase() === 'd') moveData.d = false;
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
